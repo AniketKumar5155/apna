@@ -120,7 +120,7 @@ const recordAudit = async (
 };
 
 const auditSelect = `SELECT l.id, actor.full_name AS actor_name, actor.email AS actor_email,
-       l.action, l.entity_type, l.entity_id, l.details, l.created_at
+       l.action, l.entity_type, l.entity_id, CAST(l.details AS CHAR) AS details, l.created_at
      FROM admin_audit_log l JOIN users actor ON actor.id = l.actor_id`;
 
 export const getAdminOverview = async (role: UserRole) => {
