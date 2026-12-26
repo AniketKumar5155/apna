@@ -39,3 +39,7 @@ export const experienceSchema = z.discriminatedUnion("hasWorkExperience", [
   z.object({ hasWorkExperience: z.literal(false) }),
   experienceDetailsSchema,
 ]);
+
+export const resumeDiscoverySchema = z.object({
+  discoverable: z.boolean(),
+});

@@ -23,6 +23,7 @@ export interface OnboardingStatusRow extends RowDataPacket {
   stipend: number | string | null;
   responsibilities: string | null;
   resume_storage_key: string | null;
+  resume_discoverable: number | boolean | null;
 }
 
 export interface OnboardingStatus {
@@ -41,5 +42,6 @@ export interface OnboardingStatus {
     responsibilities: string;
   } | null;
   resumeUploaded: boolean;
+  resumeDiscoverable: boolean;
   nextStep: OnboardingStep;
 }

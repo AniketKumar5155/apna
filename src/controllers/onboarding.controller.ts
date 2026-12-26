@@ -56,3 +56,4 @@ export const saveResumeController = async (req: Request, res: Response) => {
   await saveResume(res.locals.authUser.userId, req.file);
   res.status(200).json({ message: "Resume uploaded" });
 };
+

@@ -17,6 +17,7 @@ import type {
   JobInput,
   JobReviewInput,
   UserFiltersInput,
+  CandidateSearchInput,
 } from "../schema/platform.schema.js";
 
 export type {
@@ -29,6 +30,7 @@ export type {
   JobInput,
   JobReviewInput,
   UserFiltersInput,
+  CandidateSearchInput,
 };
 
 export interface JobRow extends RowDataPacket {
@@ -124,6 +126,18 @@ export interface EmployerMembershipRow extends RowDataPacket {
   location: string | null;
 }
 
+export interface DiscoverableCandidateRow extends RowDataPacket {
+  seeker_id: number;
+  full_name: string;
+  highest_qualification: string;
+  institution_name: string;
+  academic_score: number | string | null;
+  score_type: string | null;
+  has_work_experience: number | null;
+  experience_company: string | null;
+  experience_title: string | null;
+}
+
 export interface Pagination {
   page: number;
   pageSize: number;
@@ -174,6 +188,18 @@ export type ApplicationRecord = {
   employerNote: string | null;
   appliedAt: string;
   updatedAt: string;
+};
+
+export type CandidateSearchRecord = {
+  seekerId: number;
+  fullName: string;
+  highestQualification: string;
+  institutionName: string;
+  academicScore: number | null;
+  scoreType: string | null;
+  hasWorkExperience: boolean;
+  experienceCompany: string | null;
+  experienceTitle: string | null;
 };
 
 export type CompanyRecord = {

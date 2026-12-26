@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { RowDataPacket } from "mysql2";
 import { pool } from "../../config/database.js";
 import type {
   EducationInput,
@@ -129,12 +130,41 @@ export const saveResume = async (
   }
 };
 
+export const setResumeDiscoverability = async (
+  userId: string,
+  discoverable: boolean,
+) => {
+  if (discoverable) {
+    const [rows] = await pool.execute<Array<{ resume_storage_key: string | null } & RowDataPacket>>(
+      "SELECT resume_storage_key FROM candidate_profiles WHERE user_id = ? LIMIT 1",
+      [userId],
+    );
+    if (!rows[0]?.resume_storage_key) {
+      throw new AppError("Upload a resume before sharing it with employers", 409);
+    }
+    await pool.execute(
+      `UPDATE candidate_profiles
+       SET resume_discoverable = TRUE, resume_discovery_consent_at = CURRENT_TIMESTAMP
+       WHERE user_id = ?`,
+      [userId],
+    );
+  } else {
+    await pool.execute(
+      `UPDATE candidate_profiles
+       SET resume_discoverable = FALSE
+       WHERE user_id = ?`,
+      [userId],
+    );
+  }
+  return { message: discoverable ? "Your resume is now discoverable by approved employers" : "Resume discovery turned off" };
+};
+
 export const getOnboardingStatus = async (userId: string): Promise<OnboardingStatus> => {
   const [rows] = await pool.execute<OnboardingStatusRow[]>(
     `SELECT u.full_name, p.highest_qualification, p.institution_name,
             p.academic_score, p.score_type, p.has_work_experience,
             e.company_name, e.job_title, e.stipend, e.responsibilities,
-            p.resume_storage_key
+            p.resume_storage_key, p.resume_discoverable
      FROM users u
      LEFT JOIN candidate_profiles p ON p.user_id = u.id
      LEFT JOIN candidate_work_experience e ON e.user_id = u.id
@@ -191,6 +221,7 @@ export const getOnboardingStatus = async (userId: string): Promise<OnboardingSta
           }
         : null,
     resumeUploaded,
+    resumeDiscoverable: Boolean(status.resume_discoverable),
     nextStep,
   };
 };

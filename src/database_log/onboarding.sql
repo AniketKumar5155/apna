@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS candidate_profiles (
     score_type ENUM('percentage', 'cgpa', 'marks') NULL,
     has_work_experience BOOLEAN NULL DEFAULT NULL,
     resume_storage_key VARCHAR(255) NULL,
+    resume_discoverable BOOLEAN NOT NULL DEFAULT FALSE,
+    resume_discovery_consent_at TIMESTAMP NULL DEFAULT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
         ON UPDATE CURRENT_TIMESTAMP,

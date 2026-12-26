@@ -2,15 +2,20 @@ import type { Request, Response } from "express";
 import {
   applicationIdParamsSchema,
   applicationStatusSchema,
+  candidateSearchSchema,
   companyProfileSchema,
   employerApplicationFiltersSchema,
   jobIdParamsSchema,
   jobInputSchema,
+  userIdParamsSchema,
 } from "../schema/platform.schema.js";
 import {
   closeEmployerJob,
   getEmployerDashboard,
   getApplicantResume,
+  getDiscoverableCandidateResume,
+  getDiscoverableCandidateProfile,
+  listDiscoverableCandidates,
   listEmployerApplications,
   listEmployerJobs,
   saveEmployerJob,
@@ -18,6 +23,24 @@ import {
   updateEmployerApplication,
 } from "../services/employer/employer.service.js";
 import { parseInput } from "../utils/utils.validate.js";
+import { confirmPremiumCheckout, createPremiumCheckout, getEmployerPremiumStatus } from "../services/employer/premium.service.js";
+
+export const employerPremiumStatusController = async (_req: Request, res: Response) => {
+  res.status(200).json(await getEmployerPremiumStatus(res.locals.authUser.userId));
+};
+
+export const employerPremiumCheckoutController = async (req: Request, res: Response) => {
+  res.status(200).json(await createPremiumCheckout(res.locals.authUser.userId, `${req.protocol}://${req.get("host")}`));
+};
+
+export const employerPremiumConfirmController = async (req: Request, res: Response) => {
+  const sessionId = String(req.query.session_id ?? "");
+  if (!/^cs_(test|live)_[A-Za-z0-9]+$/.test(sessionId)) {
+    res.status(400).json({ message: "Invalid checkout session" });
+    return;
+  }
+  res.status(200).json(await confirmPremiumCheckout(res.locals.authUser.userId, sessionId));
+};
 
 export const employerDashboardController = async (_req: Request, res: Response) => {
   res.status(200).json(await getEmployerDashboard(res.locals.authUser.userId));
@@ -72,4 +95,24 @@ export const applicantResumeController = async (req: Request, res: Response) => 
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `attachment; filename="applicant-${applicationId}-resume.pdf"`);
   res.status(200).send(resume);
+};
+
+export const discoverableCandidatesController = async (req: Request, res: Response) => {
+  const filters = parseInput(candidateSearchSchema, req.query);
+  res.status(200).json(
+    await listDiscoverableCandidates(res.locals.authUser.userId, filters),
+  );
+};
+
+export const discoverableCandidateResumeController = async (req: Request, res: Response) => {
+  const { userId } = parseInput(userIdParamsSchema, { userId: req.params.candidateId });
+  const resume = await getDiscoverableCandidateResume(res.locals.authUser.userId, userId);
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename="candidate-${userId}-resume.pdf"`);
+  res.status(200).send(resume);
+};
+
+export const discoverableCandidateProfileController = async (req: Request, res: Response) => {
+  const { userId } = parseInput(userIdParamsSchema, { userId: req.params.candidateId });
+  res.status(200).json(await getDiscoverableCandidateProfile(res.locals.authUser.userId, userId));
 };

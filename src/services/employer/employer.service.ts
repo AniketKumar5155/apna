@@ -11,13 +11,18 @@ import type { CompanyStatus } from "../../types/constant.types.js";
 import type {
   ApplicationRow,
   ApplicationStatusInput,
+  CandidateSearchInput,
+  CandidateSearchRecord,
   CompanyProfileInput,
+  DiscoverableCandidateRow,
   EmployerMembershipRow,
   JobInput,
   JobRecord,
   JobRow,
+  Paginated,
 } from "../../types/types.platform.js";
 import { AppError } from "../../utils/app.error.js";
+import { requireEmployerPremium } from "./premium.service.js";
 
 const mapJob = (row: JobRow): JobRecord => ({
   id: Number(row.id),
@@ -40,6 +45,8 @@ const mapJob = (row: JobRow): JobRecord => ({
   applicationCount: Number(row.application_count ?? 0),
   newApplicationCount: Number(row.new_application_count ?? 0),
 });
+
+const CANDIDATE_PAGE_SIZE = 20;
 
 const mapApplication = (row: ApplicationRow) => ({
   id: Number(row.id),
@@ -72,6 +79,14 @@ const requireEmployerCompany = async (userId: string): Promise<EmployerMembershi
     throw new AppError("Your employer account is not connected to a company", 403);
   }
   return rows[0];
+};
+
+export const requireApprovedEmployerCompany = async (userId: string) => {
+  const company = await requireEmployerCompany(userId);
+  if (company.company_status !== "approved") {
+    throw new AppError("Your company must be approved to browse candidate profiles", 403);
+  }
+  return company;
 };
 
 export const updateEmployerCompany = async (userId: string, input: CompanyProfileInput) => {
@@ -275,6 +290,96 @@ export const listEmployerApplications = async (userId: string, status?: string) 
   return rows.map(mapApplication);
 };
 
+export const listDiscoverableCandidates = async (
+  userId: string,
+  filters: CandidateSearchInput,
+): Promise<Paginated<CandidateSearchRecord>> => {
+  await requireApprovedEmployerCompany(userId);
+  await requireEmployerPremium(userId);
+  const clauses = [
+    "u.role = 'seeker'",
+    "u.is_verified = TRUE",
+    "u.is_active = TRUE",
+    "u.full_name IS NOT NULL",
+    "p.resume_discoverable = TRUE",
+    "p.resume_storage_key IS NOT NULL",
+  ];
+  const values: Array<string | number> = [];
+  if (filters.search) {
+    clauses.push(
+      "(u.full_name LIKE ? OR p.highest_qualification LIKE ? OR p.institution_name LIKE ? OR e.company_name LIKE ? OR e.job_title LIKE ?)",
+    );
+    const searchTerm = `%${filters.search}%`;
+    values.push(searchTerm, searchTerm, searchTerm, searchTerm, searchTerm);
+  }
+  const where = clauses.join(" AND ");
+  const offset = (filters.page - 1) * CANDIDATE_PAGE_SIZE;
+  const [[countRows], [rows]] = await Promise.all([
+    pool.execute<Array<{ total: number } & RowDataPacket>>(
+      `SELECT COUNT(*) AS total
+       FROM users u
+       JOIN candidate_profiles p ON p.user_id = u.id
+       LEFT JOIN candidate_work_experience e ON e.user_id = u.id
+       WHERE ${where}`,
+      values,
+    ),
+    pool.execute<DiscoverableCandidateRow[]>(
+      `SELECT u.id AS seeker_id, u.full_name, p.highest_qualification,
+              p.institution_name, p.academic_score, p.score_type,
+              p.has_work_experience, e.company_name AS experience_company,
+              e.job_title AS experience_title
+       FROM users u
+       JOIN candidate_profiles p ON p.user_id = u.id
+       LEFT JOIN candidate_work_experience e ON e.user_id = u.id
+       WHERE ${where}
+       ORDER BY p.resume_discovery_consent_at DESC, p.updated_at DESC, u.id DESC
+       LIMIT ? OFFSET ?`,
+      [...values, CANDIDATE_PAGE_SIZE, offset],
+    ),
+  ]);
+  const total = Number(countRows[0]?.total ?? 0);
+  return {
+    items: rows.map((row) => ({
+      seekerId: Number(row.seeker_id),
+      fullName: row.full_name,
+      highestQualification: row.highest_qualification,
+      institutionName: row.institution_name,
+      academicScore: row.academic_score === null ? null : Number(row.academic_score),
+      scoreType: row.score_type,
+      hasWorkExperience: Boolean(row.has_work_experience),
+      experienceCompany: row.experience_company,
+      experienceTitle: row.experience_title,
+    })),
+    pagination: {
+      page: filters.page,
+      pageSize: CANDIDATE_PAGE_SIZE,
+      total,
+      totalPages: Math.ceil(total / CANDIDATE_PAGE_SIZE),
+    },
+  };
+};
+
+const readResumeFile = async (storageKey: string, subject: string) => {
+  const [directory, safeFilename, ...extraSegments] = storageKey.split("/");
+  if (
+    directory !== "resumes" ||
+    !safeFilename ||
+    extraSegments.length > 0 ||
+    path.basename(safeFilename) !== safeFilename ||
+    !safeFilename.toLowerCase().endsWith(".pdf")
+  ) {
+    throw new AppError(`${subject} resume reference is invalid`, 500);
+  }
+  try {
+    return await readFile(path.resolve(process.env.UPLOAD_DIR ?? "uploads", "resumes", safeFilename));
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      throw new AppError(`${subject} resume file is unavailable`, 404);
+    }
+    throw error;
+  }
+};
+
 export const getApplicantResume = async (userId: string, applicationId: number) => {
   const company = await requireEmployerCompany(userId);
   const [rows] = await pool.execute<Array<{ resume_storage_key: string | null } & RowDataPacket>>(
@@ -290,24 +395,57 @@ export const getApplicantResume = async (userId: string, applicationId: number) 
   if (!storageKey) {
     throw new AppError("Resume not found for this applicant", 404);
   }
-  const [directory, safeFilename, ...extraSegments] = storageKey.split("/");
-  if (
-    directory !== "resumes" ||
-    !safeFilename ||
-    extraSegments.length > 0 ||
-    path.basename(safeFilename) !== safeFilename ||
-    !safeFilename.toLowerCase().endsWith(".pdf")
-  ) {
-    throw new AppError("Applicant resume reference is invalid", 500);
+  return readResumeFile(storageKey, "Applicant");
+};
+
+export const getDiscoverableCandidateResume = async (userId: string, seekerId: number) => {
+  await requireApprovedEmployerCompany(userId);
+  await requireEmployerPremium(userId);
+  const [rows] = await pool.execute<Array<{ resume_storage_key: string } & RowDataPacket>>(
+    `SELECT p.resume_storage_key
+     FROM users u
+     JOIN candidate_profiles p ON p.user_id = u.id
+     WHERE u.id = ? AND u.role = 'seeker' AND u.is_verified = TRUE
+       AND u.is_active = TRUE AND p.resume_discoverable = TRUE
+       AND p.resume_storage_key IS NOT NULL
+     LIMIT 1`,
+    [seekerId],
+  );
+  const storageKey = rows[0]?.resume_storage_key;
+  if (!storageKey) {
+    throw new AppError("Candidate resume is not available", 404);
   }
-  try {
-    return await readFile(path.resolve(process.env.UPLOAD_DIR ?? "uploads", "resumes", safeFilename));
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      throw new AppError("Applicant resume file is unavailable", 404);
-    }
-    throw error;
-  }
+  return readResumeFile(storageKey, "Candidate");
+};
+
+export const getDiscoverableCandidateProfile = async (userId: string, seekerId: number) => {
+  await requireApprovedEmployerCompany(userId);
+  await requireEmployerPremium(userId);
+  const [rows] = await pool.execute<Array<{
+    seeker_id: number; full_name: string; highest_qualification: string; institution_name: string;
+    academic_score: number | string | null; score_type: string | null; has_work_experience: number | null;
+    experience_company: string | null; experience_title: string | null; responsibilities: string | null;
+  } & RowDataPacket>>(
+    `SELECT u.id AS seeker_id, u.full_name, p.highest_qualification, p.institution_name,
+            p.academic_score, p.score_type, p.has_work_experience,
+            e.company_name AS experience_company, e.job_title AS experience_title,
+            e.responsibilities
+     FROM users u JOIN candidate_profiles p ON p.user_id = u.id
+     LEFT JOIN candidate_work_experience e ON e.user_id = u.id
+     WHERE u.id = ? AND u.role = 'seeker' AND u.is_verified = TRUE AND u.is_active = TRUE
+       AND p.resume_discoverable = TRUE AND p.resume_storage_key IS NOT NULL LIMIT 1`,
+    [seekerId],
+  );
+  const profile = rows[0];
+  if (!profile) throw new AppError("This candidate profile is not available", 404);
+  return {
+    seekerId: Number(profile.seeker_id), fullName: profile.full_name,
+    highestQualification: profile.highest_qualification, institutionName: profile.institution_name,
+    academicScore: profile.academic_score === null ? null : Number(profile.academic_score),
+    scoreType: profile.score_type, hasWorkExperience: Boolean(profile.has_work_experience),
+    experienceCompany: profile.experience_company, experienceTitle: profile.experience_title,
+    responsibilities: profile.responsibilities,
+  };
 };
 
 export const updateEmployerApplication = async (

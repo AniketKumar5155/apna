@@ -295,6 +295,8 @@ export const getSeekerDashboard = async (seekerId: string) => {
     profileCompletion,
     profileComplete: onboarding.nextStep === "complete",
     nextStep: onboarding.nextStep,
+    resumeUploaded: onboarding.resumeUploaded,
+    resumeDiscoverable: onboarding.resumeDiscoverable,
     metrics: {
       applications: Number(metrics?.total ?? 0),
       inReview: Number(metrics?.in_review ?? 0),

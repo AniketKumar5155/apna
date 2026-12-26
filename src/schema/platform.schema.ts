@@ -59,6 +59,11 @@ export const employerApplicationFiltersSchema = z.object({
   status: z.enum(APPLICATION_STATUSES).optional(),
 });
 
+export const candidateSearchSchema = z.object({
+  search: z.string().trim().max(120).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+});
+
 export const companyProfileSchema = z.object({
   name: z.string().trim().min(2).max(200),
   website: z.string().trim().max(255).url().or(z.literal("")).optional(),
@@ -101,6 +106,7 @@ export type JobFiltersInput = z.infer<typeof jobFiltersSchema>;
 export type JobInput = z.infer<typeof jobInputSchema>;
 export type ApplyJobInput = z.infer<typeof applyJobSchema>;
 export type ApplicationStatusInput = z.infer<typeof applicationStatusSchema>;
+export type CandidateSearchInput = z.infer<typeof candidateSearchSchema>;
 export type CompanyProfileInput = z.infer<typeof companyProfileSchema>;
 export type CompanyReviewInput = z.infer<typeof companyReviewSchema>;
 export type JobReviewInput = z.infer<typeof jobReviewSchema>;

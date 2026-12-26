@@ -11,6 +11,7 @@ import seekerRouter from "./src/routes/seeker.routes.js";
 import employerRouter from "./src/routes/employer.routes.js";
 import adminRouter from "./src/routes/admin.routes.js";
 import jobsRouter from "./src/routes/jobs.routes.js";
+import billingRouter from "./src/routes/billing.routes.js";
 import { handleError } from "./src/middlewares/error.middleware.js";
 
 const app = express()
@@ -30,6 +31,7 @@ app.use(cors({
     credentials: true,
 }));
 app.use(helmet());
+app.use("/api/billing", express.raw({ type: "application/json", limit: "64kb" }), billingRouter);
 app.use(express.json({ limit: "16kb" }));
 
 app.get("/",(_req: Request, res: Response)=>{
