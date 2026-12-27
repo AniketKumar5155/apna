@@ -23,14 +23,20 @@ import {
   updateEmployerApplication,
 } from "../services/employer/employer.service.js";
 import { parseInput } from "../utils/utils.validate.js";
-import { confirmPremiumCheckout, createPremiumCheckout, getEmployerPremiumStatus } from "../services/employer/premium.service.js";
+import { confirmPremiumCheckout, createPremiumCheckout, getEmployerPremiumPlans, getEmployerPremiumStatus } from "../services/employer/premium.service.js";
+import { premiumPlanSchema } from "../schema/platform.schema.js";
 
 export const employerPremiumStatusController = async (_req: Request, res: Response) => {
   res.status(200).json(await getEmployerPremiumStatus(res.locals.authUser.userId));
 };
 
+export const employerPremiumPlansController = async (_req: Request, res: Response) => {
+  res.status(200).json(await getEmployerPremiumPlans(res.locals.authUser.userId));
+};
+
 export const employerPremiumCheckoutController = async (req: Request, res: Response) => {
-  res.status(200).json(await createPremiumCheckout(res.locals.authUser.userId, `${req.protocol}://${req.get("host")}`));
+  const { plan } = parseInput(premiumPlanSchema, req.body);
+  res.status(200).json(await createPremiumCheckout(res.locals.authUser.userId, `${req.protocol}://${req.get("host")}`, plan));
 };
 
 export const employerPremiumConfirmController = async (req: Request, res: Response) => {

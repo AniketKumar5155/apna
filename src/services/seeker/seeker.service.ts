@@ -51,7 +51,7 @@ const mapApplication = (row: ApplicationRow) => ({
 });
 
 const buildJobFilter = (filters: JobFilters) => {
-  const clauses = ["j.status = 'approved'", "c.status = 'approved'"];
+  const clauses = ["j.status = 'approved'", "c.status = 'approved'", "c.is_active = TRUE", "c.deleted_at IS NULL"];
   const values: Array<string | number> = [];
   if (filters.search) {
     clauses.push("(j.title LIKE ? OR j.description LIKE ? OR c.name LIKE ?)");
@@ -110,15 +110,15 @@ export const getMarketplaceOverview = async () => {
     applications: number;
   } & RowDataPacket>>(
     `SELECT
-       (SELECT COUNT(*) FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.status = 'approved' AND c.status = 'approved') AS jobs,
-       (SELECT COUNT(DISTINCT j.company_id) FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.status = 'approved' AND c.status = 'approved') AS companies,
+       (SELECT COUNT(*) FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.status = 'approved' AND c.status = 'approved' AND c.is_active = TRUE AND c.deleted_at IS NULL) AS jobs,
+       (SELECT COUNT(DISTINCT j.company_id) FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.status = 'approved' AND c.status = 'approved' AND c.is_active = TRUE AND c.deleted_at IS NULL) AS companies,
        (SELECT COUNT(*) FROM users WHERE role = 'seeker' AND is_verified = TRUE AND is_active = TRUE) AS seekers,
-       (SELECT COUNT(*) FROM job_applications a JOIN jobs j ON j.id = a.job_id JOIN companies c ON c.id = j.company_id WHERE j.status = 'approved' AND c.status = 'approved') AS applications`,
+       (SELECT COUNT(*) FROM job_applications a JOIN jobs j ON j.id = a.job_id JOIN companies c ON c.id = j.company_id WHERE j.status = 'approved' AND c.status = 'approved' AND c.is_active = TRUE AND c.deleted_at IS NULL) AS applications`,
   );
   const [jobRows] = await pool.execute<JobRow[]>(
     `${jobSelect}
      FROM jobs j JOIN companies c ON c.id = j.company_id
-     WHERE j.status = 'approved' AND c.status = 'approved'
+     WHERE j.status = 'approved' AND c.status = 'approved' AND c.is_active = TRUE AND c.deleted_at IS NULL
      ORDER BY j.published_at DESC LIMIT 4`,
   );
   const [companyRows] = await pool.execute<Array<{
@@ -130,7 +130,7 @@ export const getMarketplaceOverview = async () => {
   } & RowDataPacket>>(
     `SELECT c.id, c.name, c.industry, c.location, COUNT(j.id) AS openings
      FROM companies c JOIN jobs j ON j.company_id = c.id AND j.status = 'approved'
-     WHERE c.status = 'approved'
+     WHERE c.status = 'approved' AND c.is_active = TRUE AND c.deleted_at IS NULL
      GROUP BY c.id
      ORDER BY openings DESC, c.name
      LIMIT 4`,
@@ -158,7 +158,7 @@ export const getPublishedJob = async (jobId: number) => {
   const [rows] = await pool.execute<JobRow[]>(
     `${jobSelect}
      FROM jobs j JOIN companies c ON c.id = j.company_id
-     WHERE j.id = ? AND j.status = 'approved' AND c.status = 'approved'
+     WHERE j.id = ? AND j.status = 'approved' AND c.status = 'approved' AND c.is_active = TRUE AND c.deleted_at IS NULL
      LIMIT 1`,
     [jobId],
   );
@@ -174,7 +174,7 @@ export const applyForJob = async (seekerId: string, jobId: number, coverLetter?:
     await connection.beginTransaction();
     const [jobRows] = await connection.execute<Array<{ id: number } & RowDataPacket>>(
       `SELECT j.id FROM jobs j JOIN companies c ON c.id = j.company_id
-       WHERE j.id = ? AND j.status = 'approved' AND c.status = 'approved'
+       WHERE j.id = ? AND j.status = 'approved' AND c.status = 'approved' AND c.is_active = TRUE AND c.deleted_at IS NULL
        FOR UPDATE`,
       [jobId],
     );
@@ -280,7 +280,7 @@ export const getSeekerDashboard = async (seekerId: string) => {
   const [jobRows] = await pool.execute<JobRow[]>(
     `${jobSelect}
      FROM jobs j JOIN companies c ON c.id = j.company_id
-     WHERE j.status = 'approved' AND c.status = 'approved'
+     WHERE j.status = 'approved' AND c.status = 'approved' AND c.is_active = TRUE AND c.deleted_at IS NULL
      ORDER BY j.published_at DESC LIMIT 5`,
   );
   const applications = await listMyApplications(seekerId);

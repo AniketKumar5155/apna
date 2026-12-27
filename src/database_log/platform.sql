@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS companies (
     description TEXT NULL,
     location VARCHAR(200) NULL,
     status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    deleted_at TIMESTAMP NULL DEFAULT NULL,
     reviewed_by BIGINT UNSIGNED NULL,
     reviewed_at TIMESTAMP NULL,
     review_note VARCHAR(1000) NULL,

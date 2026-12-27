@@ -1,4 +1,6 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { pool } from "../../config/database.js";
 import {
   ADMIN_ROLE,
@@ -6,7 +8,7 @@ import {
   JOB_STATUSES,
   SUPERADMIN_ROLE,
 } from "../../types/constant.types.js";
-import type { UserRole } from "../../types/constant.types.js";
+import type { CompanyStatus, UserRole } from "../../types/constant.types.js";
 import type {
   AdminApplicationFilters,
   AdminCompanyFilters,
@@ -15,6 +17,8 @@ import type {
 } from "../../types/types.admin.js";
 import type {
   AdminUserRecord,
+  AdminUserDetails,
+  AdminCompanyDetails,
   AdminUserRow,
   ApplicationRecord,
   ApplicationRow,
@@ -78,8 +82,11 @@ const mapCompany = (row: CompanyRow): CompanyRecord => ({
   description: row.description,
   location: row.location,
   status: row.status,
+  isActive: Boolean(row.is_active),
+  deletedAt: row.deleted_at ? new Date(row.deleted_at).toISOString() : null,
   reviewNote: row.review_note,
   createdAt: new Date(row.created_at).toISOString(),
+  updatedAt: new Date(row.updated_at).toISOString(),
   ownerName: row.owner_name,
   ownerEmail: row.owner_email,
 });
@@ -91,6 +98,7 @@ const mapUser = (row: AdminUserRow): AdminUserRecord => ({
   role: row.role,
   isVerified: Boolean(row.is_verified),
   isActive: Boolean(row.is_active),
+  deletedAt: row.deleted_at ? new Date(row.deleted_at).toISOString() : null,
   companyName: row.company_name,
   createdAt: new Date(row.created_at).toISOString(),
 });
@@ -183,8 +191,11 @@ export const listAdminUsers = async (
     values.push(term, term, term);
   }
   if (filters.status) {
-    clauses.push("u.is_active = ?");
-    values.push(filters.status === "active" ? 1 : 0);
+    if (filters.status === "deleted") clauses.push("u.deleted_at IS NOT NULL");
+    else {
+      clauses.push("u.deleted_at IS NULL AND u.is_active = ?");
+      values.push(filters.status === "active" ? 1 : 0);
+    }
   }
   const where = clauses.join(" AND ");
   const offset = (filters.page - 1) * 25;
@@ -197,7 +208,7 @@ export const listAdminUsers = async (
     ),
     pool.execute<AdminUserRow[]>(
       `SELECT u.id, u.full_name, u.email, u.role, u.is_verified, u.is_active,
-              c.name AS company_name, u.created_at
+              u.deleted_at, c.name AS company_name, u.created_at
        FROM users u
        LEFT JOIN company_users cu ON cu.user_id = u.id
        LEFT JOIN companies c ON c.id = cu.company_id
@@ -216,10 +227,15 @@ export const listAdminUsers = async (
 
 export const listAdminCompanies = async (filters: AdminCompanyFilters) => {
   const clauses = ["1 = 1"];
-  const values: string[] = [];
+  const values: Array<string | number> = [];
   if (filters.status) {
     clauses.push("c.status = ?");
     values.push(filters.status);
+  }
+  if (filters.lifecycle === "deleted") clauses.push("c.deleted_at IS NOT NULL");
+  else if (filters.lifecycle) {
+    clauses.push("c.deleted_at IS NULL AND c.is_active = ?");
+    values.push(filters.lifecycle === "active" ? 1 : 0);
   }
   if (filters.search) {
     clauses.push("(c.name LIKE ? OR c.industry LIKE ? OR c.location LIKE ? OR u.email LIKE ?)");
@@ -228,15 +244,148 @@ export const listAdminCompanies = async (filters: AdminCompanyFilters) => {
   }
   const [rows] = await pool.execute<CompanyRow[]>(
     `SELECT c.id, c.name, c.website, c.industry, c.description, c.location, c.status,
-            c.review_note, c.created_at, u.full_name AS owner_name, u.email AS owner_email
+            c.is_active, c.deleted_at, c.review_note, c.created_at, c.updated_at,
+            u.full_name AS owner_name, u.email AS owner_email
      FROM companies c
-     JOIN company_users cu ON cu.company_id = c.id AND cu.membership_role = 'owner'
-     JOIN users u ON u.id = cu.user_id
+     LEFT JOIN company_users cu ON cu.company_id = c.id AND cu.membership_role = 'owner'
+     LEFT JOIN users u ON u.id = cu.user_id
      WHERE ${clauses.join(" AND ")}
      ORDER BY FIELD(c.status, 'pending', 'rejected', 'approved'), c.created_at DESC LIMIT ?`,
     [...values, DASHBOARD_LIST_LIMIT],
   );
   return rows.map(mapCompany);
+};
+
+export const getAdminUserDetails = async (userId: number): Promise<AdminUserDetails> => {
+  const [users] = await pool.execute<Array<RowDataPacket & Record<string, any>>>(
+    `SELECT id, full_name, email, phone, role, is_verified, is_active, deleted_at,
+            created_at, updated_at, last_active_at FROM users WHERE id = ? LIMIT 1`, [userId],
+  );
+  const user = users[0];
+  if (!user) throw new AppError("Account not found", 404);
+  const [[profiles], [experience], [memberships], [applications]] = await Promise.all([
+    pool.execute<Array<RowDataPacket & Record<string, any>>>(
+      `SELECT highest_qualification, institution_name, academic_score, score_type,
+              has_work_experience, resume_storage_key, resume_discoverable,
+              resume_discovery_consent_at, created_at, updated_at
+       FROM candidate_profiles WHERE user_id = ?`, [userId]),
+    pool.execute<Array<RowDataPacket & Record<string, any>>>(
+      `SELECT company_name, job_title, stipend, responsibilities, created_at, updated_at
+       FROM candidate_work_experience WHERE user_id = ?`, [userId]),
+    pool.execute<Array<RowDataPacket & Record<string, any>>>(
+      `SELECT c.id AS company_id, c.name AS company_name, cu.membership_role,
+              c.status AS company_status, c.is_active AS company_active, c.deleted_at AS company_deleted_at
+       FROM company_users cu JOIN companies c ON c.id = cu.company_id WHERE cu.user_id = ?`, [userId]),
+    pool.execute<Array<RowDataPacket & Record<string, any>>>(
+      `SELECT a.id, j.title AS job_title, c.name AS company_name, a.status, a.cover_letter,
+              a.applied_at, a.updated_at FROM job_applications a JOIN jobs j ON j.id = a.job_id
+       JOIN companies c ON c.id = j.company_id WHERE a.seeker_id = ? ORDER BY a.applied_at DESC`, [userId]),
+  ]);
+  const profile = profiles[0];
+  const work = experience[0];
+  return {
+    id: Number(user.id), fullName: user.full_name, email: user.email, phone: user.phone,
+    role: user.role, isVerified: Boolean(user.is_verified), isActive: Boolean(user.is_active),
+    deletedAt: user.deleted_at ? new Date(user.deleted_at).toISOString() : null,
+    createdAt: new Date(user.created_at).toISOString(), updatedAt: new Date(user.updated_at).toISOString(),
+    lastActiveAt: user.last_active_at ? new Date(user.last_active_at).toISOString() : null,
+    seekerProfile: profile ? {
+      highestQualification: profile.highest_qualification, institutionName: profile.institution_name,
+      academicScore: profile.academic_score === null ? null : Number(profile.academic_score),
+      scoreType: profile.score_type, hasWorkExperience: profile.has_work_experience === null ? null : Boolean(profile.has_work_experience),
+      resumeAvailable: Boolean(profile.resume_storage_key), resumeDiscoverable: Boolean(profile.resume_discoverable),
+      resumeConsentAt: profile.resume_discovery_consent_at ? new Date(profile.resume_discovery_consent_at).toISOString() : null,
+      createdAt: new Date(profile.created_at).toISOString(), updatedAt: new Date(profile.updated_at).toISOString(),
+    } : null,
+    workExperience: work ? { companyName: work.company_name, jobTitle: work.job_title,
+      stipend: work.stipend === null ? null : Number(work.stipend), responsibilities: work.responsibilities,
+      createdAt: new Date(work.created_at).toISOString(), updatedAt: new Date(work.updated_at).toISOString() } : null,
+    companyMemberships: memberships.map((row) => ({ companyId: Number(row.company_id), companyName: row.company_name,
+      membershipRole: row.membership_role, companyStatus: row.company_status, companyActive: Boolean(row.company_active),
+      companyDeletedAt: row.company_deleted_at ? new Date(row.company_deleted_at).toISOString() : null })),
+    applications: applications.map((row) => ({ id: Number(row.id), jobTitle: row.job_title, companyName: row.company_name,
+      status: row.status, coverLetter: row.cover_letter, appliedAt: new Date(row.applied_at).toISOString(),
+      updatedAt: new Date(row.updated_at).toISOString() })),
+  };
+};
+
+export const getAdminUserResume = async (userId: number) => {
+  const [rows] = await pool.execute<Array<{ resume_storage_key: string | null } & RowDataPacket>>(
+    "SELECT resume_storage_key FROM candidate_profiles WHERE user_id = ? LIMIT 1", [userId]);
+  const storageKey = rows[0]?.resume_storage_key;
+  if (!storageKey) throw new AppError("This user has no uploaded resume", 404);
+  const [directory, filename, ...extra] = storageKey.split("/");
+  if (directory !== "resumes" || !filename || extra.length || path.basename(filename) !== filename || !filename.toLowerCase().endsWith(".pdf")) {
+    throw new AppError("Resume reference is invalid", 500);
+  }
+  try { return await readFile(path.resolve(process.env.UPLOAD_DIR ?? "uploads", "resumes", filename)); }
+  catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") throw new AppError("Resume file is unavailable", 404);
+    throw error;
+  }
+};
+
+export const getAdminCompanyDetails = async (companyId: number): Promise<AdminCompanyDetails> => {
+  const [companies] = await pool.execute<CompanyRow[]>(
+    `SELECT c.id, c.name, c.website, c.industry, c.description, c.location, c.status, c.is_active,
+            c.deleted_at, c.review_note, c.created_at, c.updated_at,
+            u.full_name AS owner_name, u.email AS owner_email FROM companies c
+     LEFT JOIN company_users cu ON cu.company_id = c.id AND cu.membership_role = 'owner'
+     LEFT JOIN users u ON u.id = cu.user_id WHERE c.id = ? LIMIT 1`, [companyId]);
+  if (!companies[0]) throw new AppError("Company not found", 404);
+  const [[members], [jobs], [subscriptions]] = await Promise.all([
+    pool.execute<Array<RowDataPacket & Record<string, any>>>(
+      `SELECT u.id AS user_id, u.full_name, u.email, u.role, u.is_active, cu.membership_role, cu.created_at AS joined_at
+       FROM company_users cu JOIN users u ON u.id = cu.user_id WHERE cu.company_id = ? ORDER BY cu.membership_role, u.full_name`, [companyId]),
+    pool.execute<JobRow[]>(
+      `SELECT j.id, j.company_id, c.name AS company_name, c.status AS company_status, j.title, j.description,
+              j.location, j.employment_type, j.work_mode, j.experience_min, j.experience_max,
+              j.salary_min, j.salary_max, j.status, j.is_active, j.deleted_at, j.review_note,
+              j.created_at, j.updated_at, j.published_at, COUNT(a.id) AS application_count,
+              SUM(a.status = 'applied') AS new_application_count FROM jobs j JOIN companies c ON c.id = j.company_id
+       LEFT JOIN job_applications a ON a.job_id = j.id WHERE j.company_id = ? GROUP BY j.id ORDER BY j.created_at DESC`, [companyId]),
+    pool.execute<Array<RowDataPacket & Record<string, any>>>(
+      `SELECT status, current_period_end FROM employer_subscriptions WHERE company_id = ? ORDER BY updated_at DESC LIMIT 1`, [companyId]),
+  ]);
+  return { company: mapCompany(companies[0]), members: members.map((row) => ({ userId: Number(row.user_id),
+    fullName: row.full_name, email: row.email, role: row.role, membershipRole: row.membership_role,
+    isActive: Boolean(row.is_active), joinedAt: new Date(row.joined_at).toISOString() })), jobs: jobs.map(mapJob),
+    premium: subscriptions[0] ? { status: subscriptions[0].status,
+      currentPeriodEnd: subscriptions[0].current_period_end ? new Date(subscriptions[0].current_period_end).toISOString() : null } : null };
+};
+
+export const manageUserLifecycle = async (actorId: string, actorRole: UserRole, userId: number, action: "activate" | "deactivate" | "soft-delete" | "restore") => {
+  if (String(userId) === actorId) throw new AppError("You cannot change your own account lifecycle", 409);
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute<Array<{ role: UserRole; is_active: number } & RowDataPacket>>(
+      "SELECT role, is_active FROM users WHERE id = ? FOR UPDATE", [userId]);
+    if (!rows[0]) throw new AppError("Account not found", 404);
+    if (actorRole !== SUPERADMIN_ROLE && !["seeker", "employer"].includes(rows[0].role)) throw new AppError("You do not have permission to manage this account", 403);
+    if (rows[0].role === SUPERADMIN_ROLE && action !== "activate") {
+      const [active] = await connection.execute<Array<{ total: number } & RowDataPacket>>(
+        "SELECT COUNT(*) AS total FROM users WHERE role = 'superadmin' AND is_active = TRUE AND deleted_at IS NULL");
+      if (Number(active[0]?.total ?? 0) <= 1) throw new AppError("The last active superadmin cannot be deactivated or deleted", 409);
+    }
+    const [result] = await connection.execute<ResultSetHeader>(
+      `UPDATE users SET is_active = ?, deleted_at = ? WHERE id = ?`,
+      [action === "activate" || action === "restore" ? 1 : 0, action === "soft-delete" ? new Date() : null, userId]);
+    if (!result.affectedRows) throw new AppError("Account lifecycle did not change", 409);
+    await connection.execute(`INSERT INTO admin_audit_log (actor_id, action, entity_type, entity_id, details) VALUES (?, ?, 'user', ?, ?)`,
+      [actorId, `user.${action}`, userId, JSON.stringify({ role: rows[0].role })]);
+    await connection.commit();
+    return { message: `Account ${action === "soft-delete" ? "soft deleted" : action} successfully` };
+  } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
+};
+
+export const manageCompanyLifecycle = async (actorId: string, companyId: number, action: "activate" | "deactivate" | "soft-delete" | "restore") => {
+  const [result] = await pool.execute<ResultSetHeader>(
+    `UPDATE companies SET is_active = ?, deleted_at = ? WHERE id = ?`,
+    [action === "activate" || action === "restore" ? 1 : 0, action === "soft-delete" ? new Date() : null, companyId]);
+  if (!result.affectedRows) throw new AppError("Company not found", 404);
+  await recordAudit(actorId, `company.${action}`, "company", companyId);
+  return { message: `Company ${action === "soft-delete" ? "soft deleted" : action} successfully` };
 };
 
 export const listAdminJobs = async (filters: AdminJobFilters) => {

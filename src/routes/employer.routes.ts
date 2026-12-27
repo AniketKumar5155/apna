@@ -13,6 +13,7 @@ import {
   updateEmployerJobController,
   employerPremiumCheckoutController,
   employerPremiumStatusController,
+  employerPremiumPlansController,
   employerPremiumConfirmController,
   updateEmployerCompanyController,
 } from "../controllers/employer.controller.js";
@@ -23,6 +24,7 @@ const employerRouter = Router();
 employerRouter.use(authenticate, requireEmployer);
 employerRouter.get("/dashboard", employerDashboardController);
 employerRouter.get("/premium", employerPremiumStatusController);
+employerRouter.get("/premium/plans", employerPremiumPlansController);
 employerRouter.get("/premium/confirm", employerPremiumConfirmController);
 employerRouter.post("/premium/checkout", employerPremiumCheckoutController);
 employerRouter.put("/company", updateEmployerCompanyController);

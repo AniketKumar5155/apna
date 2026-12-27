@@ -41,7 +41,7 @@ export const authenticate: RequestHandler = async (req, res, next) => {
   }
 
   const [rows] = await pool.execute<AuthenticatedUserRow[]>(
-    `SELECT u.id, u.email, u.role, u.is_active,
+    `SELECT u.id, u.email, u.role, u.is_active, u.deleted_at,
             EXISTS (
               SELECT 1 FROM auth_refresh_tokens t
               WHERE t.user_id = u.id AND t.family_id = ?
@@ -54,7 +54,7 @@ export const authenticate: RequestHandler = async (req, res, next) => {
   );
   const user = rows[0];
   const currentRole = USER_ROLES.find((candidate) => candidate === user?.role);
-  if (!user || !user.is_active || !user.session_active || !currentRole) {
+  if (!user || !user.is_active || user.deleted_at || !user.session_active || !currentRole) {
     next(new AppError("This account is unavailable", 401));
     return;
   }

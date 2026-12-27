@@ -36,6 +36,7 @@ export interface AuthenticatedUserRow extends RowDataPacket {
   email: string;
   role: UserRole;
   is_active: number;
+  deleted_at: Date | null;
   session_active: number;
 }
 

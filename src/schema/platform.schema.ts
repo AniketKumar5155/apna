@@ -86,6 +86,9 @@ export const accountStatusSchema = z.object({
   isActive: z.boolean(),
 });
 
+export const accountLifecycleActionSchema = z.enum(["activate", "deactivate", "soft-delete", "restore"]);
+export const premiumPlanSchema = z.object({ plan: z.enum(["monthly", "yearly"]) });
+
 export const createAdminSchema = z.object({
   fullName: z.string().trim().min(2).max(150),
   email: z.string().trim().toLowerCase().email().max(255),
@@ -98,7 +101,7 @@ export const createAdminSchema = z.object({
 export const userFiltersSchema = z.object({
   role: z.enum(["seeker", "employer", "admin", "superadmin"]).optional(),
   search: z.string().trim().max(120).optional(),
-  status: z.enum(["active", "inactive"]).optional(),
+  status: z.enum(["active", "inactive", "deleted"]).optional(),
   page: z.coerce.number().int().min(1).default(1),
 });
 

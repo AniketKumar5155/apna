@@ -81,10 +81,13 @@ export interface CompanyRow extends RowDataPacket {
   description: string | null;
   location: string | null;
   status: CompanyStatus;
+  is_active: number;
+  deleted_at: Date | null;
   review_note: string | null;
   created_at: Date;
+  updated_at: Date;
   owner_name: string | null;
-  owner_email: string;
+  owner_email: string | null;
 }
 
 export interface AdminUserRow extends RowDataPacket {
@@ -94,6 +97,7 @@ export interface AdminUserRow extends RowDataPacket {
   role: UserRole;
   is_verified: number;
   is_active: number;
+  deleted_at: Date | null;
   company_name: string | null;
   created_at: Date;
 }
@@ -124,6 +128,8 @@ export interface EmployerMembershipRow extends RowDataPacket {
   industry: string | null;
   description: string | null;
   location: string | null;
+  company_is_active: number;
+  company_deleted_at: Date | null;
 }
 
 export interface DiscoverableCandidateRow extends RowDataPacket {
@@ -210,10 +216,13 @@ export type CompanyRecord = {
   description: string | null;
   location: string | null;
   status: CompanyStatus;
+  isActive: boolean;
+  deletedAt: string | null;
   reviewNote: string | null;
   createdAt: string;
+  updatedAt: string;
   ownerName: string | null;
-  ownerEmail: string;
+  ownerEmail: string | null;
 };
 
 export type AdminUserRecord = {
@@ -223,8 +232,75 @@ export type AdminUserRecord = {
   role: UserRole;
   isVerified: boolean;
   isActive: boolean;
+  deletedAt: string | null;
   companyName: string | null;
   createdAt: string;
+};
+
+export type AdminUserDetails = {
+  id: number;
+  fullName: string | null;
+  email: string;
+  phone: string | null;
+  role: UserRole;
+  isVerified: boolean;
+  isActive: boolean;
+  deletedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastActiveAt: string | null;
+  seekerProfile: null | {
+    highestQualification: string | null;
+    institutionName: string | null;
+    academicScore: number | null;
+    scoreType: string | null;
+    hasWorkExperience: boolean | null;
+    resumeAvailable: boolean;
+    resumeDiscoverable: boolean;
+    resumeConsentAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+  };
+  workExperience: null | {
+    companyName: string;
+    jobTitle: string;
+    stipend: number | null;
+    responsibilities: string;
+    createdAt: string;
+    updatedAt: string;
+  };
+  companyMemberships: Array<{
+    companyId: number;
+    companyName: string;
+    membershipRole: string;
+    companyStatus: CompanyStatus;
+    companyActive: boolean;
+    companyDeletedAt: string | null;
+  }>;
+  applications: Array<{
+    id: number;
+    jobTitle: string;
+    companyName: string;
+    status: ApplicationStatus;
+    coverLetter: string | null;
+    appliedAt: string;
+    updatedAt: string;
+  }>;
+};
+
+export type AdminCompanyDetails = {
+  company: CompanyRecord;
+  members: Array<{
+    userId: number;
+    fullName: string | null;
+    email: string;
+    role: UserRole;
+    membershipRole: string;
+    isActive: boolean;
+    joinedAt: string;
+  }>;
+  jobs: JobRecord[];
+  premium: null | { status: string; currentPeriodEnd: string | null };
 };
 
 export type AuditRecord = {

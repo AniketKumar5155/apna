@@ -8,6 +8,7 @@ export const adminJobFiltersSchema = jobFiltersSchema.extend({
 
 export const adminCompanyFiltersSchema = z.object({
   status: z.enum(COMPANY_STATUSES).optional(),
+  lifecycle: z.enum(["active", "inactive", "deleted"]).optional(),
   search: z.string().trim().max(120).optional(),
 });
 

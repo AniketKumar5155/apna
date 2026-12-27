@@ -69,7 +69,8 @@ const mapApplication = (row: ApplicationRow) => ({
 const requireEmployerCompany = async (userId: string): Promise<EmployerMembershipRow> => {
   const [rows] = await pool.execute<EmployerMembershipRow[]>(
     `SELECT c.id AS company_id, c.name AS company_name, c.status AS company_status, c.review_note,
-            c.website, c.industry, c.description, c.location
+            c.website, c.industry, c.description, c.location,
+            c.is_active AS company_is_active, c.deleted_at AS company_deleted_at
      FROM company_users cu JOIN companies c ON c.id = cu.company_id
      WHERE cu.user_id = ? AND cu.membership_role IN ('owner', 'recruiter')
      LIMIT 1`,
@@ -77,6 +78,9 @@ const requireEmployerCompany = async (userId: string): Promise<EmployerMembershi
   );
   if (!rows[0]) {
     throw new AppError("Your employer account is not connected to a company", 403);
+  }
+  if (!rows[0].company_is_active || rows[0].company_deleted_at) {
+    throw new AppError("This employer company is inactive", 403);
   }
   return rows[0];
 };

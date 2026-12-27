@@ -49,10 +49,35 @@ export const requireEmployerPremium = async (userId: string) => {
   if (!status.active) throw new AppError("An active Premium employer subscription is required to access candidate discovery.", 402);
 };
 
-export const createPremiumCheckout = async (userId: string, origin: string) => {
+export const getEmployerPremiumPlans = async (userId: string) => {
+  await requireApprovedEmployerCompany(userId);
+  const secretAvailable = Boolean(process.env.STRIPE_SECRET_KEY);
+  const monthlyPriceId = process.env.STRIPE_PREMIUM_MONTHLY_PRICE_ID ?? process.env.STRIPE_PREMIUM_PRICE_ID;
+  const yearlyPriceId = process.env.STRIPE_PREMIUM_YEARLY_PRICE_ID;
+  return [
+    {
+      id: "monthly" as const,
+      title: "Monthly",
+      cadence: "Billed monthly · cancel anytime",
+      priceLabel: process.env.STRIPE_PREMIUM_MONTHLY_DISPLAY ?? "Price shown securely at checkout",
+      available: Boolean(monthlyPriceId && secretAvailable),
+    },
+    {
+      id: "yearly" as const,
+      title: "Yearly",
+      cadence: "Billed annually · best for ongoing hiring",
+      priceLabel: process.env.STRIPE_PREMIUM_YEARLY_DISPLAY ?? "Price shown securely at checkout",
+      available: Boolean(yearlyPriceId && secretAvailable),
+    },
+  ];
+};
+
+export const createPremiumCheckout = async (userId: string, origin: string, plan: "monthly" | "yearly") => {
   const company = await requireApprovedEmployerCompany(userId);
-  const priceId = process.env.STRIPE_PREMIUM_PRICE_ID;
-  if (!priceId) throw new AppError("Premium checkout is not configured yet. Add STRIPE_PREMIUM_PRICE_ID to the server environment.", 503);
+  const priceId = plan === "monthly"
+    ? process.env.STRIPE_PREMIUM_MONTHLY_PRICE_ID ?? process.env.STRIPE_PREMIUM_PRICE_ID
+    : process.env.STRIPE_PREMIUM_YEARLY_PRICE_ID;
+  if (!priceId) throw new AppError(`The ${plan} Premium plan is not configured yet.`, 503);
   const siteUrl = process.env.FRONTEND_ORIGIN ?? origin;
   const params = new URLSearchParams({
     mode: "subscription",
@@ -61,6 +86,8 @@ export const createPremiumCheckout = async (userId: string, origin: string) => {
     "client_reference_id": String(company.company_id),
     "metadata[company_id]": String(company.company_id),
     "subscription_data[metadata][company_id]": String(company.company_id),
+    "metadata[plan]": plan,
+    "subscription_data[metadata][plan]": plan,
     success_url: `${siteUrl}/employer/premium?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${siteUrl}/employer/premium?checkout=cancelled`,
   });
