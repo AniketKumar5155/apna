@@ -51,7 +51,9 @@ export const requireEmployerPremium = async (userId: string) => {
 
 export const getEmployerPremiumPlans = async (userId: string) => {
   await requireApprovedEmployerCompany(userId);
-  const secretAvailable = Boolean(process.env.STRIPE_SECRET_KEY);
+  const secret = process.env.STRIPE_SECRET_KEY ?? "";
+  const mode = process.env.STRIPE_MODE ?? "test";
+  const secretAvailable = mode === "live" ? secret.startsWith("sk_live_") : secret.startsWith("sk_test_");
   const monthlyPriceId = process.env.STRIPE_PREMIUM_MONTHLY_PRICE_ID ?? process.env.STRIPE_PREMIUM_PRICE_ID;
   const yearlyPriceId = process.env.STRIPE_PREMIUM_YEARLY_PRICE_ID;
   return [
@@ -60,14 +62,14 @@ export const getEmployerPremiumPlans = async (userId: string) => {
       title: "Monthly",
       cadence: "Billed monthly · cancel anytime",
       priceLabel: process.env.STRIPE_PREMIUM_MONTHLY_DISPLAY ?? "Price shown securely at checkout",
-      available: Boolean(monthlyPriceId && secretAvailable),
+      available: Boolean(monthlyPriceId?.startsWith("price_") && secretAvailable),
     },
     {
       id: "yearly" as const,
       title: "Yearly",
       cadence: "Billed annually · best for ongoing hiring",
       priceLabel: process.env.STRIPE_PREMIUM_YEARLY_DISPLAY ?? "Price shown securely at checkout",
-      available: Boolean(yearlyPriceId && secretAvailable),
+      available: Boolean(yearlyPriceId?.startsWith("price_") && secretAvailable),
     },
   ];
 };
