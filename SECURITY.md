@@ -14,6 +14,8 @@ Login, signup, OTP verification, and OTP resend have per-IP and per-email limits
 
 Production defaults to private S3 storage; development defaults to local storage. Configure the bucket, region, and an application role through the AWS credential chain. Keep public access blocked. Existing local resume records need the documented one-time S3 migration before moving the app to multiple servers.
 
-## Remaining launch configuration
+## Signup challenge and testing
 
-Signup has request throttles and a persistent OTP cap. A CAPTCHA provider is not wired yet; add one before allowing high-volume public signup. Full database-backed integration coverage for signup/OTP, refresh-token reuse, and role authorization should run against a dedicated test database before launch.
+Signup has request throttles, a persistent OTP cap, and Cloudflare Turnstile client/server verification. Configure `VITE_TURNSTILE_SITE_KEY` in the frontend and `TURNSTILE_SECRET_KEY` plus the expected `TURNSTILE_HOSTNAME` in the backend before enabling production signup. The backend fails closed in production when the secret is absent; local development can continue without provider keys.
+
+Focused automated tests cover throttling, wildcard escaping, and Turnstile token validation. Full database-backed integration coverage for signup/OTP, refresh-token reuse, and role authorization should run against a dedicated test database before launch.

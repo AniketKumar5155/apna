@@ -14,6 +14,7 @@ export const signupSchema = z.object({
   password: passwordSchema,
   role: z.enum(PUBLIC_SIGNUP_ROLES).default(SEEKER_ROLE),
   companyName: z.string().trim().min(2).max(200).optional(),
+  turnstileToken: z.string().trim().min(1).max(2048).optional(),
 }).superRefine((input, context) => {
   if (input.role === EMPLOYER_ROLE && !input.companyName) {
     context.addIssue({

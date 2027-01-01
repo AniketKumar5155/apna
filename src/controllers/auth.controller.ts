@@ -21,6 +21,7 @@ import {
   setAuthCookies,
 } from "../utils/utils.authCookies.js";
 import { REFRESH_TOKEN_COOKIE } from "../types/constant.types.js";
+import { verifySignupCaptcha } from "../services/auth/turnstile.service.js";
 
 export const signupController = async (req: Request, res: Response) => {
   const parsed = signupSchema.safeParse(req.body);
@@ -28,6 +29,7 @@ export const signupController = async (req: Request, res: Response) => {
     throw new AppError(parsed.error.issues.map((issue) => issue.message).join(", "), 400);
   }
 
+  await verifySignupCaptcha(parsed.data.turnstileToken, req.ip);
   await signup(parsed.data);
   res.status(202).json({ message: "If this email can be registered, verification instructions will be sent." });
 };

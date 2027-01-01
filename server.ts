@@ -33,7 +33,15 @@ app.use(cors({
     },
     credentials: true,
 }));
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      scriptSrc: ["'self'", "https://challenges.cloudflare.com"],
+      frameSrc: ["'self'", "https://challenges.cloudflare.com"],
+      connectSrc: ["'self'", "https://challenges.cloudflare.com"],
+    },
+  },
+}));
 app.use("/api/billing", express.raw({ type: "application/json", limit: "64kb" }), billingRouter);
 app.use(express.json({ limit: "16kb" }));
 
