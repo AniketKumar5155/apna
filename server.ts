@@ -13,6 +13,7 @@ import adminRouter from "./src/routes/admin.routes.js";
 import jobsRouter from "./src/routes/jobs.routes.js";
 import billingRouter from "./src/routes/billing.routes.js";
 import { handleError } from "./src/middlewares/error.middleware.js";
+import { AppError } from "./src/utils/app.error.js";
 
 const app = express()
 const allowedOrigins = (
@@ -20,13 +21,15 @@ const allowedOrigins = (
   process.env.FRONTEND_ORIGIN ??
   "http://localhost:5173"
 ).split(",").map((origin) => origin.trim()).filter(Boolean);
+const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
+if (Number.isInteger(trustProxyHops) && trustProxyHops > 0) app.set("trust proxy", trustProxyHops);
 app.use(cors({
     origin: (origin, callback) => {
         if (!origin || allowedOrigins.includes(origin)) {
             callback(null, true);
             return;
         }
-        callback(new Error("Origin is not allowed by CORS"));
+        callback(new AppError("Origin is not allowed by CORS", 403));
     },
     credentials: true,
 }));

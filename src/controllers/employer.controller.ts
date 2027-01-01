@@ -99,7 +99,10 @@ export const applicantResumeController = async (req: Request, res: Response) => 
   const { applicationId } = parseInput(applicationIdParamsSchema, req.params);
   const resume = await getApplicantResume(res.locals.authUser.userId, applicationId);
   res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `attachment; filename="applicant-${applicationId}-resume.pdf"`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "private, no-store");
   res.status(200).send(resume);
 };
 
@@ -114,7 +117,10 @@ export const discoverableCandidateResumeController = async (req: Request, res: R
   const { userId } = parseInput(userIdParamsSchema, { userId: req.params.candidateId });
   const resume = await getDiscoverableCandidateResume(res.locals.authUser.userId, userId);
   res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `attachment; filename="candidate-${userId}-resume.pdf"`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "private, no-store");
   res.status(200).send(resume);
 };
 

@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { RowDataPacket } from "mysql2";
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
+import type { PoolConnection } from "mysql2/promise";
 import { pool } from "../../config/database.js";
 import { AppError } from "../../utils/app.error.js";
 import { requireApprovedEmployerCompany } from "./employer.service.js";
@@ -115,7 +116,7 @@ export const confirmPremiumCheckout = async (userId: string, sessionId: string) 
   if (subscription.metadata?.company_id !== String(company.company_id)) {
     throw new AppError("This subscription does not match your employer account.", 403);
   }
-  await saveSubscription(subscription);
+  await saveSubscription(subscription, Math.floor(Date.now() / 1000));
   return getEmployerPremiumStatus(userId);
 };
 
@@ -124,20 +125,24 @@ type StripeSubscription = {
   metadata?: { company_id?: string };
 };
 
-const saveSubscription = async (subscription: StripeSubscription) => {
+const saveSubscription = async (subscription: StripeSubscription, eventCreated: number, connection?: PoolConnection) => {
   const companyId = Number(subscription.metadata?.company_id);
   if (!Number.isSafeInteger(companyId) || companyId < 1) return;
   const allowedStatuses = ["active", "trialing", "past_due", "canceled", "incomplete", "unpaid"];
   const status = allowedStatuses.includes(subscription.status) ? subscription.status : "incomplete";
   const periodEnd = subscription.current_period_end
     ? new Date(subscription.current_period_end * 1000) : null;
-  await pool.execute(
+  const db = connection ?? pool;
+  await db.execute(
     `INSERT INTO employer_subscriptions
-       (company_id, stripe_subscription_id, stripe_customer_id, status, current_period_end)
-     VALUES (?, ?, ?, ?, ?)
-     ON DUPLICATE KEY UPDATE stripe_customer_id = VALUES(stripe_customer_id),
-       status = VALUES(status), current_period_end = VALUES(current_period_end)`,
-    [companyId, subscription.id, subscription.customer, status, periodEnd],
+       (company_id, stripe_subscription_id, stripe_customer_id, status, current_period_end, last_stripe_event_created)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       stripe_customer_id = IF(VALUES(last_stripe_event_created) >= last_stripe_event_created, VALUES(stripe_customer_id), stripe_customer_id),
+       status = IF(VALUES(last_stripe_event_created) >= last_stripe_event_created, VALUES(status), status),
+       current_period_end = IF(VALUES(last_stripe_event_created) >= last_stripe_event_created, VALUES(current_period_end), current_period_end),
+       last_stripe_event_created = GREATEST(last_stripe_event_created, VALUES(last_stripe_event_created))`,
+    [companyId, subscription.id, subscription.customer, status, periodEnd, eventCreated],
   );
 };
 
@@ -157,11 +162,35 @@ export const processStripeWebhook = async (rawBody: Buffer, signature: string | 
     return timingSafeEqual(expected, Buffer.from(candidate, "hex"));
   });
   if (!valid) throw new AppError("Invalid Stripe signature", 400);
-  const event = JSON.parse(rawBody.toString("utf8")) as {
-    type: string; data: { object: StripeSubscription };
-  };
-  if (["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"].includes(event.type)) {
-    await saveSubscription(event.data.object);
+  let event: { id?: string; type: string; created?: number; data: { object: StripeSubscription } };
+  try { event = JSON.parse(rawBody.toString("utf8")) as typeof event; }
+  catch { throw new AppError("Invalid Stripe event payload", 400); }
+  if (!event.id || typeof event.created !== "number" || !Number.isSafeInteger(event.created) || !event.data?.object) {
+    throw new AppError("Invalid Stripe event payload", 400);
+  }
+  const subscriptionEvent = ["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"].includes(event.type);
+  if (!subscriptionEvent) return { received: true };
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [insert] = await connection.execute<ResultSetHeader>(
+      "INSERT IGNORE INTO stripe_webhook_events (event_id, event_type, event_created) VALUES (?, ?, ?)",
+      [event.id, event.type, event.created],
+    );
+    if (insert.affectedRows === 0) {
+      await connection.commit();
+      return { received: true, duplicate: true };
+    }
+    const currentSubscription = await stripeRequest<StripeSubscription>(
+      `subscriptions/${encodeURIComponent(event.data.object.id)}`,
+    );
+    await saveSubscription(currentSubscription, event.created, connection);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
   }
   return { received: true };
 };

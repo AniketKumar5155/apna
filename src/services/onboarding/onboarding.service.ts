@@ -1,6 +1,3 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, unlink, writeFile } from "node:fs/promises";
-import path from "node:path";
 import type { RowDataPacket } from "mysql2";
 import { pool } from "../../config/database.js";
 import type {
@@ -12,9 +9,7 @@ import type {
 } from "../../types/types.onboarding.js";
 import type { OnboardingStep } from "../../types/constant.types.js";
 import { AppError } from "../../utils/app.error.js";
-
-const getUploadDirectory = () =>
-  path.resolve(process.env.UPLOAD_DIR ?? "uploads", "resumes");
+import { deleteResumeObject, saveResumeObject } from "../resume/resume-storage.service.js";
 
 export const saveProfile = async (userId: string, input: ProfileInput) => {
   await pool.execute("UPDATE users SET full_name = ? WHERE id = ?", [
@@ -103,12 +98,7 @@ export const saveResume = async (
     throw new AppError("The uploaded file is not a valid PDF", 400);
   }
 
-  const uploadDirectory = getUploadDirectory();
-  await mkdir(uploadDirectory, { recursive: true });
-  const filename = `${randomUUID()}.pdf`;
-  const storageKey = path.posix.join("resumes", filename);
-  const filePath = path.join(uploadDirectory, filename);
-  await writeFile(filePath, file.buffer, { flag: "wx" });
+  const storageKey = await saveResumeObject(file.buffer);
 
   try {
     await pool.execute(
@@ -119,7 +109,7 @@ export const saveResume = async (
     );
   } catch (error) {
     try {
-      await unlink(filePath);
+      await deleteResumeObject(storageKey);
     } catch (cleanupError) {
       throw new AggregateError(
         [error, cleanupError],

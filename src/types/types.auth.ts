@@ -47,6 +47,7 @@ export interface OtpRow extends RowDataPacket {
   is_verified: number;
   otp_hash: string | null;
   attempts: number | null;
+  total_attempts: number | null;
   is_expired: number | null;
 }
 
@@ -54,5 +55,6 @@ export interface ResendOtpRow extends RowDataPacket {
   user_id: number | string;
   is_verified: number;
   seconds_since_sent: number | null;
+  resend_count: number | null;
 }
 

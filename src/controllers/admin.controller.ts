@@ -54,6 +54,8 @@ export const adminUserResumeController = async (req: Request, res: Response) => 
   const resume = await getAdminUserResume(userId);
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `attachment; filename="candidate-${userId}-resume.pdf"`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "private, no-store");
   res.status(200).send(resume);
 };
 

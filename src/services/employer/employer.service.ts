@@ -1,6 +1,4 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { pool } from "../../config/database.js";
 import {
   APPLICATION_STATUSES,
@@ -22,6 +20,8 @@ import type {
   Paginated,
 } from "../../types/types.platform.js";
 import { AppError } from "../../utils/app.error.js";
+import { likeContains } from "../../utils/utils.search.js";
+import { readResumeObject } from "../resume/resume-storage.service.js";
 import { requireEmployerPremium } from "./premium.service.js";
 
 const mapJob = (row: JobRow): JobRecord => ({
@@ -311,9 +311,9 @@ export const listDiscoverableCandidates = async (
   const values: Array<string | number> = [];
   if (filters.search) {
     clauses.push(
-      "(u.full_name LIKE ? OR p.highest_qualification LIKE ? OR p.institution_name LIKE ? OR e.company_name LIKE ? OR e.job_title LIKE ?)",
+      "(u.full_name LIKE ? ESCAPE '!' OR p.highest_qualification LIKE ? ESCAPE '!' OR p.institution_name LIKE ? ESCAPE '!' OR e.company_name LIKE ? ESCAPE '!' OR e.job_title LIKE ? ESCAPE '!')",
     );
-    const searchTerm = `%${filters.search}%`;
+    const searchTerm = likeContains(filters.search);
     values.push(searchTerm, searchTerm, searchTerm, searchTerm, searchTerm);
   }
   const where = clauses.join(" AND ");
@@ -363,27 +363,6 @@ export const listDiscoverableCandidates = async (
   };
 };
 
-const readResumeFile = async (storageKey: string, subject: string) => {
-  const [directory, safeFilename, ...extraSegments] = storageKey.split("/");
-  if (
-    directory !== "resumes" ||
-    !safeFilename ||
-    extraSegments.length > 0 ||
-    path.basename(safeFilename) !== safeFilename ||
-    !safeFilename.toLowerCase().endsWith(".pdf")
-  ) {
-    throw new AppError(`${subject} resume reference is invalid`, 500);
-  }
-  try {
-    return await readFile(path.resolve(process.env.UPLOAD_DIR ?? "uploads", "resumes", safeFilename));
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      throw new AppError(`${subject} resume file is unavailable`, 404);
-    }
-    throw error;
-  }
-};
-
 export const getApplicantResume = async (userId: string, applicationId: number) => {
   const company = await requireEmployerCompany(userId);
   const [rows] = await pool.execute<Array<{ resume_storage_key: string | null } & RowDataPacket>>(
@@ -399,7 +378,7 @@ export const getApplicantResume = async (userId: string, applicationId: number) 
   if (!storageKey) {
     throw new AppError("Resume not found for this applicant", 404);
   }
-  return readResumeFile(storageKey, "Applicant");
+  return readResumeObject(storageKey);
 };
 
 export const getDiscoverableCandidateResume = async (userId: string, seekerId: number) => {
@@ -419,7 +398,7 @@ export const getDiscoverableCandidateResume = async (userId: string, seekerId: n
   if (!storageKey) {
     throw new AppError("Candidate resume is not available", 404);
   }
-  return readResumeFile(storageKey, "Candidate");
+  return readResumeObject(storageKey);
 };
 
 export const getDiscoverableCandidateProfile = async (userId: string, seekerId: number) => {

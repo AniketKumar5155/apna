@@ -23,4 +23,18 @@ export const sendOtpEmail = async (email: string, otp: string) => {
   });
 };
 
+export const sendExistingAccountNotice = async (email: string) => {
+  const from = process.env.SMTP_FROM ?? process.env.SMTP_USER;
+  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASSWORD || !from) {
+    throw new Error("SMTP_HOST, SMTP_USER, SMTP_PASSWORD, and SMTP_FROM must be configured");
+  }
+  const signInUrl = `${process.env.FRONTEND_ORIGIN ?? "http://localhost:5173"}/login`;
+  await transporter.sendMail({
+    from,
+    to: email,
+    subject: "Sign-in help for First Job Portal",
+    text: `Someone tried to register with this email address. If this was you, sign in to your existing account: ${signInUrl}. If you did not make this request, you can ignore this email.`,
+  });
+};
+
 export default transporter;

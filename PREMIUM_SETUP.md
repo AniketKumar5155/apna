@@ -28,6 +28,18 @@ The webhook signing secret must match the Stripe endpoint. Do not use a publisha
 
 ## Database
 
-Run `src/database_log/employer_premium.sql` and `src/database_log/superadmin_lifecycle.sql` against the application database before starting the updated backend. Both migrations are idempotent.
+Run `npm run db:migrate` before starting the updated backend. It applies the ordered SQL files, including the employer Premium table, superadmin lifecycle columns, authentication attempt counters, and Stripe webhook event ledger, then records each migration in `schema_migrations`.
+
+New deployments should use `npm run db:migrate` to apply the ordered schema files and record them in `schema_migrations`. Existing deployments should take a database backup before the first migration run.
+
+## Private resume storage
+
+Development defaults to local storage. Production defaults to S3 and requires `AWS_REGION` and `RESUME_S3_BUCKET`; the runtime uses the AWS SDK default credential chain. Keep the bucket private, enable Block Public Access, and grant the application role only the needed read, write, and delete permissions. The application serves resumes through its authenticated endpoints as PDF attachments with `nosniff` and private no-store cache headers.
+
+The authentication rate limiter keeps counters in process memory. For a multi-instance or multi-worker production deployment, attach a shared rate-limit store before scaling beyond one backend process. Set `TRUST_PROXY_HOPS` to the exact number of trusted reverse proxies so the IP limits use the client address safely.
+
+Before switching an existing installation from local disk to S3, configure the S3 variables and run `node scripts/migrate-resumes-to-s3.mjs` once while `UPLOAD_DIR` still points to the current resume files. Back up the database and local upload directory first.
+
+Use `scripts/package-source.ps1` from the backend project to create a source archive from the tracked Git trees only. Local `.env` files, uploaded resumes, and ignored build artifacts are not included.
 
 To enable live billing later, set `STRIPE_MODE=live` and replace the secret key, both recurring price IDs, and webhook signing secret with their live-mode values.

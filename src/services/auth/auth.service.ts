@@ -21,13 +21,15 @@ import { AppError } from "../../utils/app.error.js";
 import { generateOtp, hashOtp, isOtpValid } from "../../utils/utils.otp.js";
 import generateTokens from "../../utils/utils.generateTokens.js";
 import hashPassword from "../../utils/utils.hashPassword.js";
-import { sendOtpEmail } from "../../utils/utils.sendEmail.js";
+import { sendExistingAccountNotice, sendOtpEmail } from "../../utils/utils.sendEmail.js";
 
 export const signup = async ({ email, password, role, companyName }: SignupInput) => {
   const passwordHash = await hashPassword(password);
   const otp = generateOtp();
   const otpHash = hashOtp(otp);
   const connection = await pool.getConnection();
+  let sendCode = false;
+  let accountExists = false;
 
   try {
     await connection.beginTransaction();
@@ -36,18 +38,16 @@ export const signup = async ({ email, password, role, companyName }: SignupInput
       [email],
     );
 
-    let userId: number | string;
     if (existingUsers[0]) {
       if (existingUsers[0].is_verified) {
-        throw new AppError("An account with this email already exists", 409);
+        accountExists = true;
       }
-      throw new AppError("Account verification is pending; request a new code", 409);
     } else {
       const [result] = await connection.execute<ResultSetHeader>(
         "INSERT INTO users (email, password_hash, role) VALUES (?, ?, ?)",
         [email, passwordHash, role],
       );
-      userId = result.insertId;
+      const userId = result.insertId;
       if (role === EMPLOYER_ROLE && companyName) {
         const [companyResult] = await connection.execute<ResultSetHeader>(
           "INSERT INTO companies (name) VALUES (?)",
@@ -58,17 +58,13 @@ export const signup = async ({ email, password, role, companyName }: SignupInput
           [companyResult.insertId, userId],
         );
       }
+      await connection.execute(
+        `INSERT INTO user_otps (user_id, otp_hash, expires_at, attempts, total_attempts, resend_count)
+         VALUES (?, ?, DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 10 MINUTE), 0, 0, 0)`,
+        [userId, otpHash],
+      );
+      sendCode = true;
     }
-
-    await connection.execute(
-      `INSERT INTO user_otps (user_id, otp_hash, expires_at, attempts)
-       VALUES (?, ?, DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 10 MINUTE), 0)
-       ON DUPLICATE KEY UPDATE
-         otp_hash = VALUES(otp_hash),
-         expires_at = VALUES(expires_at),
-         attempts = 0`,
-      [userId, otpHash],
-    );
     await connection.commit();
   } catch (error) {
     await connection.rollback();
@@ -77,7 +73,11 @@ export const signup = async ({ email, password, role, companyName }: SignupInput
     connection.release();
   }
 
-  await sendOtpEmail(email, otp);
+  if (sendCode) await sendOtpEmail(email, otp);
+  else if (accountExists) {
+    try { await sendExistingAccountNotice(email); }
+    catch { console.error("Could not send existing-account notice"); }
+  }
 };
 
 type AuthSessionTokens = {
@@ -88,6 +88,8 @@ type AuthSessionTokens = {
 
 const hashRefreshToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");
+
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync("account-does-not-exist", Number(process.env.SALT_ROUNDS ?? 12));
 
 const createAuthSession = async (
   userId: number | string,
@@ -118,7 +120,8 @@ export const login = async ({ email, password }: LoginInput) => {
     [email],
   );
   const user = rows[0];
-  if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+  const passwordMatches = await bcrypt.compare(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
+  if (!user || !passwordMatches) {
     throw new AppError("Email or password is incorrect", 401);
   }
   if (!user.is_verified) {
@@ -270,7 +273,8 @@ export const resendOtp = async ({ email }: ResendOtpInput) => {
     await connection.beginTransaction();
     const [rows] = await connection.execute<ResendOtpRow[]>(
       `SELECT u.id AS user_id, u.is_verified,
-              TIMESTAMPDIFF(SECOND, o.last_sent_at, CURRENT_TIMESTAMP) AS seconds_since_sent
+              TIMESTAMPDIFF(SECOND, o.last_sent_at, CURRENT_TIMESTAMP) AS seconds_since_sent,
+              o.resend_count
        FROM users u
        LEFT JOIN user_otps o ON o.user_id = u.id
        WHERE u.email = ?
@@ -284,12 +288,16 @@ export const resendOtp = async ({ email }: ResendOtpInput) => {
     if (row.seconds_since_sent < 60) {
       throw new AppError("Wait 60 seconds before requesting another code", 429);
     }
+    if ((row.resend_count ?? 0) >= 5) {
+      throw new AppError("This verification code has reached its resend limit. Contact support for help.", 429);
+    }
 
     await connection.execute(
       `UPDATE user_otps
        SET otp_hash = ?,
            expires_at = DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 10 MINUTE),
            attempts = 0,
+           resend_count = resend_count + 1,
            last_sent_at = CURRENT_TIMESTAMP
        WHERE user_id = ?`,
       [otpHash, row.user_id],
@@ -313,7 +321,7 @@ export const verifyOtp = async ({ email, otp }: VerifyOtpInput) => {
     transactionOpen = true;
     const [rows] = await connection.execute<OtpRow[]>(
       `SELECT u.id AS user_id, u.email, u.role, u.is_verified,
-              o.otp_hash, o.attempts,
+              o.otp_hash, o.attempts, o.total_attempts,
               (o.expires_at <= CURRENT_TIMESTAMP) AS is_expired
        FROM users u
        LEFT JOIN user_otps o ON o.user_id = u.id
@@ -326,14 +334,9 @@ export const verifyOtp = async ({ email, otp }: VerifyOtpInput) => {
       throw new AppError("Invalid or expired verification code", 400);
     }
 
-    if (row.is_expired) {
-      await connection.execute("DELETE FROM user_otps WHERE user_id = ?", [row.user_id]);
-      await connection.commit();
-      transactionOpen = false;
-      throw new AppError("Invalid or expired verification code", 400);
-    }
+    if (row.is_expired) throw new AppError("Invalid or expired verification code", 400);
 
-    if ((row.attempts ?? 0) >= 5) {
+    if ((row.attempts ?? 0) >= 5 || (row.total_attempts ?? 0) >= 10) {
       await connection.commit();
       transactionOpen = false;
       throw new AppError("Too many incorrect verification attempts", 429);
@@ -341,7 +344,7 @@ export const verifyOtp = async ({ email, otp }: VerifyOtpInput) => {
 
     if (!isOtpValid(otp, row.otp_hash)) {
       await connection.execute(
-        "UPDATE user_otps SET attempts = attempts + 1 WHERE user_id = ?",
+        "UPDATE user_otps SET attempts = attempts + 1, total_attempts = total_attempts + 1 WHERE user_id = ?",
         [row.user_id],
       );
       await connection.commit();

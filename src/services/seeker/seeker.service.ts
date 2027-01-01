@@ -12,6 +12,7 @@ import type {
   Paginated,
 } from "../../types/types.platform.js";
 import { AppError } from "../../utils/app.error.js";
+import { likeContains } from "../../utils/utils.search.js";
 import { getOnboardingStatus } from "../onboarding/onboarding.service.js";
 
 const PAGE_SIZE = 20;
@@ -54,13 +55,13 @@ const buildJobFilter = (filters: JobFilters) => {
   const clauses = ["j.status = 'approved'", "c.status = 'approved'", "c.is_active = TRUE", "c.deleted_at IS NULL"];
   const values: Array<string | number> = [];
   if (filters.search) {
-    clauses.push("(j.title LIKE ? OR j.description LIKE ? OR c.name LIKE ?)");
-    const searchTerm = `%${filters.search}%`;
+    clauses.push("(j.title LIKE ? ESCAPE '!' OR j.description LIKE ? ESCAPE '!' OR c.name LIKE ? ESCAPE '!')");
+    const searchTerm = likeContains(filters.search);
     values.push(searchTerm, searchTerm, searchTerm);
   }
   if (filters.location) {
-    clauses.push("j.location LIKE ?");
-    values.push(`%${filters.location}%`);
+    clauses.push("j.location LIKE ? ESCAPE '!'");
+    values.push(likeContains(filters.location));
   }
   if (filters.employmentType) {
     clauses.push("j.employment_type = ?");

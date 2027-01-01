@@ -29,7 +29,7 @@ export const signupController = async (req: Request, res: Response) => {
   }
 
   await signup(parsed.data);
-  res.status(202).json({ message: "Verification code sent to your email" });
+  res.status(202).json({ message: "If this email can be registered, verification instructions will be sent." });
 };
 
 export const loginController = async (req: Request, res: Response) => {

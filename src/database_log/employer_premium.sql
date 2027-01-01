@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS employer_subscriptions (
     stripe_subscription_id VARCHAR(255) NOT NULL,
     stripe_customer_id VARCHAR(255) NULL,
     status ENUM('active', 'trialing', 'past_due', 'canceled', 'incomplete', 'unpaid') NOT NULL,
+    last_stripe_event_created BIGINT UNSIGNED NOT NULL DEFAULT 0,
     current_period_end TIMESTAMP NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

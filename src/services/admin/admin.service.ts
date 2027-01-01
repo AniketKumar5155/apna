@@ -1,6 +1,4 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { pool } from "../../config/database.js";
 import {
   ADMIN_ROLE,
@@ -32,6 +30,8 @@ import type {
 import type { CreateAdminInput } from "../../types/types.platform.js";
 import type { CompanyReviewInput, JobReviewInput } from "../../types/types.platform.js";
 import { AppError } from "../../utils/app.error.js";
+import { likeContains } from "../../utils/utils.search.js";
+import { readResumeObject } from "../resume/resume-storage.service.js";
 import hashPassword from "../../utils/utils.hashPassword.js";
 
 const mapJob = (row: JobRow): JobRecord => ({
@@ -186,8 +186,8 @@ export const listAdminUsers = async (
     values.push(filters.role);
   }
   if (filters.search) {
-    clauses.push("(u.email LIKE ? OR u.full_name LIKE ? OR c.name LIKE ?)");
-    const term = `%${filters.search}%`;
+    clauses.push("(u.email LIKE ? ESCAPE '!' OR u.full_name LIKE ? ESCAPE '!' OR c.name LIKE ? ESCAPE '!')");
+    const term = likeContains(filters.search);
     values.push(term, term, term);
   }
   if (filters.status) {
@@ -238,8 +238,8 @@ export const listAdminCompanies = async (filters: AdminCompanyFilters) => {
     values.push(filters.lifecycle === "active" ? 1 : 0);
   }
   if (filters.search) {
-    clauses.push("(c.name LIKE ? OR c.industry LIKE ? OR c.location LIKE ? OR u.email LIKE ?)");
-    const term = `%${filters.search}%`;
+    clauses.push("(c.name LIKE ? ESCAPE '!' OR c.industry LIKE ? ESCAPE '!' OR c.location LIKE ? ESCAPE '!' OR u.email LIKE ? ESCAPE '!')");
+    const term = likeContains(filters.search);
     values.push(term, term, term, term);
   }
   const [rows] = await pool.execute<CompanyRow[]>(
@@ -314,15 +314,7 @@ export const getAdminUserResume = async (userId: number) => {
     "SELECT resume_storage_key FROM candidate_profiles WHERE user_id = ? LIMIT 1", [userId]);
   const storageKey = rows[0]?.resume_storage_key;
   if (!storageKey) throw new AppError("This user has no uploaded resume", 404);
-  const [directory, filename, ...extra] = storageKey.split("/");
-  if (directory !== "resumes" || !filename || extra.length || path.basename(filename) !== filename || !filename.toLowerCase().endsWith(".pdf")) {
-    throw new AppError("Resume reference is invalid", 500);
-  }
-  try { return await readFile(path.resolve(process.env.UPLOAD_DIR ?? "uploads", "resumes", filename)); }
-  catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") throw new AppError("Resume file is unavailable", 404);
-    throw error;
-  }
+  return readResumeObject(storageKey);
 };
 
 export const getAdminCompanyDetails = async (companyId: number): Promise<AdminCompanyDetails> => {
@@ -396,8 +388,8 @@ export const listAdminJobs = async (filters: AdminJobFilters) => {
     values.push(filters.status);
   }
   if (filters.search) {
-    clauses.push("(j.title LIKE ? OR c.name LIKE ? OR j.location LIKE ?)");
-    const term = `%${filters.search}%`;
+    clauses.push("(j.title LIKE ? ESCAPE '!' OR c.name LIKE ? ESCAPE '!' OR j.location LIKE ? ESCAPE '!')");
+    const term = likeContains(filters.search);
     values.push(term, term, term);
   }
   const where = clauses.join(" AND ");
@@ -438,8 +430,8 @@ export const listAdminApplications = async (filters: AdminApplicationFilters) =>
     values.push(filters.status);
   }
   if (filters.search) {
-    clauses.push("(j.title LIKE ? OR c.name LIKE ? OR u.full_name LIKE ? OR u.email LIKE ?)");
-    const term = `%${filters.search}%`;
+    clauses.push("(j.title LIKE ? ESCAPE '!' OR c.name LIKE ? ESCAPE '!' OR u.full_name LIKE ? ESCAPE '!' OR u.email LIKE ? ESCAPE '!')");
+    const term = likeContains(filters.search);
     values.push(term, term, term, term);
   }
   const [rows] = await pool.execute<ApplicationRow[]>(
